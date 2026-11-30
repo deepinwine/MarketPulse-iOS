@@ -4,7 +4,8 @@ import WebKit
 /// WebKit reports the frame a download replaces with this error code, which the public headers leave unnamed.
 private let frameReplacedByDownload = 204
 
-/// Browser shell for one MarketPulse server, the iOS counterpart of MainActivity.java.
+/// The server's full web app, for everything the native screens do not do yet. The address is fixed by the native
+/// settings, the login is copied over, and the page fills the controller's view.
 final class ServerViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
     private static let background = UIColor(red: 11 / 255, green: 19 / 255, blue: 28 / 255, alpha: 1)
     private static let accent = UIColor(red: 46 / 255, green: 226 / 255, blue: 180 / 255, alpha: 1)
@@ -12,11 +13,9 @@ final class ServerViewController: UIViewController, WKNavigationDelegate, WKUIDe
 
     let webView: WKWebView
     private let downloads = DownloadCoordinator()
-    private var origin: URL?
-    private var asksForServerOnAppear = false
+    private let server: URL
+    private let loadsAutomatically: Bool
 
-    private let hostLabel = UILabel()
-    private let connectButton = UIButton(type: .system)
     private let progress = UIProgressView(progressViewStyle: .bar)
     private let notice = UIStackView()
     private let noticeTitle = UILabel()
@@ -30,53 +29,43 @@ final class ServerViewController: UIViewController, WKNavigationDelegate, WKUIDe
     }
 
     /// Whether the「无法连接到服务器」notice covers the page.
-    var showsFailureNotice: Bool { !notice.isHidden && !retryButton.isHidden }
+    var showsFailureNotice: Bool { !notice.isHidden }
 
-    init() {
+    /// `loadsAutomatically` is off only in tests, which drive the web view themselves.
+    init(server: URL, loadsAutomatically: Bool = true) {
+        self.server = server
+        self.loadsAutomatically = loadsAutomatically
         let configuration = WKWebViewConfiguration()
         configuration.websiteDataStore = .default()
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
         configuration.dataDetectorTypes = []
+        for script in PageScript.all { configuration.userContentController.addUserScript(script) }
         webView = WKWebView(frame: .zero, configuration: configuration)
         super.init(nibName: nil, bundle: nil)
     }
 
     required init?(coder: NSCoder) { nil }
 
-    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
-
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = Self.background
 
-        let bar = UIView()
-        bar.backgroundColor = Self.background
-        hostLabel.font = .preferredFont(forTextStyle: .footnote)
-        hostLabel.textColor = Self.muted
-        hostLabel.lineBreakMode = .byTruncatingMiddle
-        hostLabel.setContentHuggingPriority(.defaultLow, for: .horizontal)
-        hostLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        connectButton.titleLabel?.font = .preferredFont(forTextStyle: .subheadline)
-        configure(connectButton, as: "连接服务器", #selector(askForServer))
         configure(retryButton, as: "重试", #selector(retry))
-        progress.progressTintColor = Self.accent
-        progress.trackTintColor = .clear
-        progress.isHidden = true
-
+        let actions = UIStackView(arrangedSubviews: [retryButton])
         noticeTitle.font = .preferredFont(forTextStyle: .title3)
         noticeTitle.textColor = Self.accent
         noticeDetail.font = .preferredFont(forTextStyle: .footnote)
         noticeDetail.textColor = Self.muted
         noticeDetail.numberOfLines = 0
         noticeDetail.textAlignment = .center
-        retryButton.isHidden = true
-        let actions = UIStackView(arrangedSubviews: [retryButton, action("连接服务器", #selector(askForServer))])
-        actions.spacing = 24
         notice.axis = .vertical
         notice.spacing = 10
         notice.alignment = .center
         for item in [noticeTitle, noticeDetail, actions] { notice.addArrangedSubview(item) }
         notice.isHidden = true
+        progress.progressTintColor = Self.accent
+        progress.trackTintColor = .clear
+        progress.isHidden = true
 
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -84,86 +73,63 @@ final class ServerViewController: UIViewController, WKNavigationDelegate, WKUIDe
         webView.isOpaque = false
         webView.scrollView.backgroundColor = Self.background
         webView.allowsLinkPreview = false
+        webView.scrollView.pinchGestureRecognizer?.isEnabled = false
         webView.scrollView.keyboardDismissMode = .interactive
         onDownload = { [weak self] file in self?.share(file) }
 
-        for subview in [bar, hostLabel, connectButton, progress, webView, notice] {
+        for subview in [progress, webView, notice] {
             subview.translatesAutoresizingMaskIntoConstraints = false
             view.addSubview(subview)
         }
         let safe = view.safeAreaLayoutGuide
         NSLayoutConstraint.activate([
-            bar.topAnchor.constraint(equalTo: safe.topAnchor),
-            bar.leadingAnchor.constraint(equalTo: safe.leadingAnchor),
-            bar.trailingAnchor.constraint(equalTo: safe.trailingAnchor),
-            bar.heightAnchor.constraint(equalToConstant: 44),
-            hostLabel.leadingAnchor.constraint(equalTo: bar.leadingAnchor, constant: 16),
-            hostLabel.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
-            hostLabel.trailingAnchor.constraint(lessThanOrEqualTo: connectButton.leadingAnchor, constant: -8),
-            connectButton.trailingAnchor.constraint(equalTo: bar.trailingAnchor, constant: -8),
-            connectButton.centerYAnchor.constraint(equalTo: bar.centerYAnchor),
-            connectButton.heightAnchor.constraint(equalTo: bar.heightAnchor),
-            progress.topAnchor.constraint(equalTo: bar.bottomAnchor),
-            progress.leadingAnchor.constraint(equalTo: view.leadingAnchor),
-            progress.trailingAnchor.constraint(equalTo: view.trailingAnchor),
-            webView.topAnchor.constraint(equalTo: bar.bottomAnchor),
+            webView.topAnchor.constraint(equalTo: view.topAnchor),
             webView.leadingAnchor.constraint(equalTo: view.leadingAnchor),
             webView.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             webView.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            progress.topAnchor.constraint(equalTo: view.topAnchor),
+            progress.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            progress.trailingAnchor.constraint(equalTo: view.trailingAnchor),
             notice.centerXAnchor.constraint(equalTo: webView.centerXAnchor),
             notice.centerYAnchor.constraint(equalTo: webView.centerYAnchor),
             notice.leadingAnchor.constraint(greaterThanOrEqualTo: safe.leadingAnchor, constant: 32),
             notice.trailingAnchor.constraint(lessThanOrEqualTo: safe.trailingAnchor, constant: -32),
         ])
 
-        if let origin = ServerAddress.stored() {
-            open(origin, remember: false)
-        } else {
-            asksForServerOnAppear = true
-            showNotice(title: "尚未连接服务器", detail: ServerPrompt.message, offersRetry: false)
+        if loadsAutomatically {
+            Task { @MainActor in
+                await copySessionCookies()
+                load()
+            }
         }
     }
 
-    override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        guard asksForServerOnAppear else { return }
-        asksForServerOnAppear = false
-        askForServer()
+    /// Copies the login the native screens established, so the web app starts signed in.
+    func adoptSession() {
+        Task { @MainActor in await copySessionCookies() }
     }
 
-    @objc private func askForServer() {
-        let text = (ServerAddress.stored() ?? ServerAddress.usual).absoluteString
-        let prompt = ServerPrompt.make(text: text) { [weak self] origin in self?.open(origin, remember: true) }
-        prompt.popoverPresentationController?.sourceView = connectButton
-        prompt.popoverPresentationController?.sourceRect = connectButton.bounds
-        present(prompt, animated: true)
+    private func copySessionCookies() async {
+        let store = webView.configuration.websiteDataStore.httpCookieStore
+        for cookie in URLSession.shared.configuration.httpCookieStorage?.cookies(for: server) ?? [] {
+            await store.setCookie(cookie)
+        }
     }
 
     @objc private func retry() {
-        guard let origin else { return }
-        open(origin, remember: false)
+        load()
     }
 
-    private func open(_ origin: URL, remember: Bool) {
-        if remember { UserDefaults.standard.set(origin.absoluteString, forKey: ServerAddress.storedKey) }
-        self.origin = origin
-        hostLabel.text = ServerAddress.label(origin)
+    private func load() {
         notice.isHidden = true
-        webView.load(URLRequest(url: origin))
+        webView.load(URLRequest(url: server))
     }
 
-    private func showNotice(title: String, detail: String, offersRetry: Bool) {
+    private func showNotice(title: String, detail: String) {
         noticeTitle.text = title
         noticeDetail.text = detail
-        retryButton.isHidden = !offersRetry
         notice.isHidden = false
         progress.isHidden = true
-    }
-
-    private func action(_ title: String, _ selector: Selector) -> UIButton {
-        let button = UIButton(type: .system)
-        configure(button, as: title, selector)
-        return button
     }
 
     private func configure(_ button: UIButton, as title: String, _ selector: Selector) {
@@ -174,8 +140,8 @@ final class ServerViewController: UIViewController, WKNavigationDelegate, WKUIDe
 
     private func share(_ file: URL) {
         let sheet = UIActivityViewController(activityItems: [file], applicationActivities: nil)
-        sheet.popoverPresentationController?.sourceView = connectButton
-        sheet.popoverPresentationController?.sourceRect = connectButton.bounds
+        sheet.popoverPresentationController?.sourceView = view
+        sheet.popoverPresentationController?.sourceRect = CGRect(x: view.bounds.midX, y: view.bounds.midY, width: 1, height: 1)
         sheet.completionWithItemsHandler = { _, _, _, _ in try? FileManager.default.removeItem(at: file) }
         present(sheet, animated: true)
     }
@@ -191,7 +157,7 @@ final class ServerViewController: UIViewController, WKNavigationDelegate, WKUIDe
             decisionHandler(.allow)
             return
         }
-        if let origin, ServerAddress.isSameOrigin(url, as: origin) {
+        if ServerAddress.isSameOrigin(url, as: server) {
             decisionHandler(.allow)
             return
         }
@@ -248,9 +214,8 @@ final class ServerViewController: UIViewController, WKNavigationDelegate, WKUIDe
         let cancelled = failure.domain == NSURLErrorDomain && failure.code == NSURLErrorCancelled
         let replacedByDownload = failure.domain == WKError.errorDomain && failure.code == frameReplacedByDownload
         guard !cancelled, !replacedByDownload else { return }
-        let target = origin.map(ServerAddress.label) ?? ""
         let reason = failure.domain == NSURLErrorDomain ? failure.localizedDescription : "请检查地址和端口。"
-        showNotice(title: "无法连接到服务器", detail: [target, reason].filter { !$0.isEmpty }.joined(separator: "\n"), offersRetry: true)
+        showNotice(title: "无法连接到服务器", detail: [ServerAddress.label(server), reason].joined(separator: "\n"))
     }
 
     // MARK: WKUIDelegate

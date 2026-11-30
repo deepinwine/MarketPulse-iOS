@@ -2,13 +2,13 @@ name: MarketPulse
 options:
   bundleIdPrefix: com.stockjingxuan
   deploymentTarget:
-    iOS: "16.0"
+    iOS: "17.0"
   createIntermediateGroups: true
 settings:
   base:
     SWIFT_VERSION: "6.0"
-    MARKETING_VERSION: "0.1.21"
-    CURRENT_PROJECT_VERSION: "22"
+    MARKETING_VERSION: "0.2.0"
+    CURRENT_PROJECT_VERSION: "23"
     CODE_SIGN_STYLE: Automatic
     DEVELOPMENT_TEAM: 8XPW8Z2V68
 targets:
@@ -17,6 +17,11 @@ targets:
     platform: iOS
     sources:
       - path: MarketPulse
+        excludes:
+          - "Resources/ChartBridge"
+      # The chart page must stay a folder so index.html can reach its scripts by relative path.
+      - path: MarketPulse/Resources/ChartBridge
+        type: folder
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.stockjingxuan.mobile
@@ -28,13 +33,7 @@ targets:
         CFBundleShortVersionString: $(MARKETING_VERSION)
         CFBundleVersion: $(CURRENT_PROJECT_VERSION)
         LSRequiresIPhoneOS: true
-        UILaunchScreen:
-          UIColorName: LaunchBackground
-        UIApplicationSceneManifest:
-          UISceneConfigurations:
-            UIWindowSceneSessionRoleApplication:
-              - UISceneConfigurationName: Default Configuration
-                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).SceneDelegate
+        UILaunchScreen: {}
         UISupportedInterfaceOrientations:
           - UIInterfaceOrientationPortrait
           - UIInterfaceOrientationLandscapeLeft

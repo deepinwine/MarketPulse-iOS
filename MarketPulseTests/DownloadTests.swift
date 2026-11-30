@@ -7,7 +7,7 @@ final class DownloadTests: XCTestCase {
     /// only when the shell asks for one, so the whole hand-off is exercised here.
     @MainActor
     func testExportedFileReachesTheShell() async throws {
-        let controller = ServerViewController()
+        let controller = ServerViewController(server: URL(string: "https://stock.example.com")!, loadsAutomatically: false)
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene
         window.rootViewController = controller

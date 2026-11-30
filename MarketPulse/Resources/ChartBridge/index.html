@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<style>
+  html, body { margin: 0; padding: 0; background: transparent; overflow: hidden; }
+  html, body, #chart { width: 100%; }
+  /* Vertical drags scroll the native page; horizontal ones pan the chart. */
+  #chart { touch-action: pan-y; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+</style>
+</head>
+<body>
+<div id="chart"></div>
+<script src="echarts.min.js"></script>
+<script src="chart.js"></script>
+</body>
+</html>

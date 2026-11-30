@@ -1,21 +1,57 @@
 import XCTest
 
-/// Drives the real shell against a real server. Pass the server through the environment:
+/// Drives the native screens against a real server. Pass the account through the environment:
 /// TEST_RUNNER_MOS_TEST_URL, TEST_RUNNER_MOS_TEST_USERNAME and TEST_RUNNER_MOS_TEST_PASSWORD.
+/// Each test keeps named screenshots as attachments, which are what a person reviews afterwards.
 @MainActor
 final class SmokeUITests: XCTestCase {
     private var environment: [String: String] { ProcessInfo.processInfo.environment }
 
-    /// Finds a labelled element of any kind, the way a user reads the page.
-    private func element(_ label: String, in scope: XCUIElement) -> XCUIElement {
-        scope.descendants(matching: .any)[label].firstMatch
-    }
-
-    private func launch(server: String? = nil) -> XCUIApplication {
+    private func makeApp(server: String? = nil) -> XCUIApplication {
         let app = XCUIApplication()
         if let server { app.launchArguments = ["-server", server] }
         app.launch()
         return app
+    }
+
+    private func snap(_ name: String) {
+        let attachment = XCTAttachment(screenshot: XCUIScreen.main.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    private func element(_ label: String, in scope: XCUIElement) -> XCUIElement {
+        scope.descendants(matching: .any)[label].firstMatch
+    }
+
+    /// Brings a launched app to its home screen, entering the server and signing in where either is asked for.
+    private func reachHome(_ app: XCUIApplication, username: String, password: String) {
+        let home = app.staticTexts["大盘指数"]
+        let enter = app.buttons["continue"]
+        let login = app.navigationBars["登录 MarketPulse"]
+        let screen = indexOfFirstToAppear([home, enter, login], timeout: 60)
+        XCTAssertNotNil(screen, "neither the server form, the login form nor the home screen appeared")
+        guard let screen else { return }
+        if screen == 1 {
+            enter.tap()
+            if indexOfFirstToAppear([home, login], timeout: 60) == 1 {
+                signIn(app, username: username, password: password)
+            }
+        } else if screen == 2 {
+            signIn(app, username: username, password: password)
+        }
+        XCTAssertTrue(home.waitForExistence(timeout: 30), "the home screen never appeared")
+    }
+
+    private func signIn(_ app: XCUIApplication, username: String, password: String) {
+        let user = app.textFields["username"]
+        user.tap()
+        user.typeText(username)
+        let secret = app.secureTextFields["password"]
+        secret.tap()
+        secret.typeText(password)
+        app.buttons["submit"].tap()
     }
 
     /// Returns the index of the first element to appear, or nil when none does.
@@ -28,63 +64,101 @@ final class SmokeUITests: XCTestCase {
         }
     }
 
-    private func logIn(to page: XCUIElement, username: String, password: String) {
-        page.textFields.firstMatch.tap()
-        page.textFields.firstMatch.typeText(username)
-        page.secureTextFields.firstMatch.tap()
-        page.secureTextFields.firstMatch.typeText(password)
-        page.buttons["登录"].firstMatch.tap()
+    /// A tap that lands during a tab transition can be dropped, so the switch is confirmed before moving on.
+    private func select(_ tab: String, in app: XCUIApplication) {
+        let button = app.tabBars.buttons[tab]
+        for _ in 0..<3 {
+            button.tap()
+            let chosen = XCTNSPredicateExpectation(predicate: NSPredicate(format: "isSelected == true"), object: button)
+            if XCTWaiter().wait(for: [chosen], timeout: 5) == .completed { return }
+        }
+        XCTFail("the \(tab) tab never became selected")
     }
 
-    private func signOut(_ app: XCUIApplication, page: XCUIElement) {
-        app.buttons["设置"].firstMatch.tap()
-        let signOut = page.buttons["退出登录"].firstMatch
-        for _ in 0..<8 where !signOut.isHittable { app.swipeUp() }
-        if signOut.isHittable { signOut.tap() }
+    private func account() throws -> (server: String, username: String, password: String) {
+        let server = try XCTUnwrap(environment["MOS_TEST_URL"], "Set the TEST_RUNNER_MOS_TEST_* variables to run against a server")
+        return (server, try XCTUnwrap(environment["MOS_TEST_USERNAME"]), try XCTUnwrap(environment["MOS_TEST_PASSWORD"]))
     }
 
     func testConnectsLogsInAndKeepsTheSession() throws {
-        let server = try XCTUnwrap(environment["MOS_TEST_URL"], "Set the TEST_RUNNER_MOS_TEST_* variables to run against a server")
-        let username = try XCTUnwrap(environment["MOS_TEST_USERNAME"])
-        let password = try XCTUnwrap(environment["MOS_TEST_PASSWORD"])
+        let (_, username, password) = try account()
+        let app = makeApp()
+        reachHome(app, username: username, password: password)
+        snap("01-home")
 
-        var app = launch(server: server)
-        let page = app.webViews.firstMatch
-        let login = element("登录 MarketPulse", in: page)
-        let signedIn = app.buttons["筛选"].firstMatch
-        let first = indexOfFirstToAppear([login, signedIn], timeout: 30)
-        XCTAssertNotNil(first, "Neither the login form nor the signed-in app appeared")
-        guard let first else { return }
-        // A rerun inherits the session the previous run left behind.
-        if first == 1 { signOut(app, page: page) }
-        XCTAssertTrue(login.waitForExistence(timeout: 15))
-
-        logIn(to: page, username: username, password: password)
-        XCTAssertTrue(signedIn.waitForExistence(timeout: 30))
-        XCTAssertFalse(login.exists)
+        select("自选", in: app)
+        snap("02-watchlist")
+        select("信号", in: app)
+        snap("03-signals")
+        select("设置", in: app)
+        XCTAssertTrue(element("打开网页版", in: app).waitForExistence(timeout: 10))
+        snap("04-settings")
 
         app.terminate()
-        app = launch(server: server)
-        XCTAssertTrue(app.buttons["筛选"].firstMatch.waitForExistence(timeout: 30))
-        XCTAssertFalse(element("登录 MarketPulse", in: app.webViews.firstMatch).exists)
+        let again = makeApp()
+        XCTAssertTrue(again.staticTexts["大盘指数"].waitForExistence(timeout: 30), "the session did not survive a relaunch")
+        XCTAssertFalse(again.navigationBars["登录 MarketPulse"].exists)
     }
 
-    func testFirstLaunchOffersOnlyValidOrigins() {
-        let app = launch()
-        let alert = app.alerts["连接 MarketPulse"]
-        XCTAssertTrue(alert.waitForExistence(timeout: 10))
-        XCTAssertTrue(alert.buttons["连接"].isEnabled)
+    func testQuoteChartRendersAndSwitchesPeriod() throws {
+        let (server, username, password) = try account()
+        let app = makeApp(server: server)
+        reachHome(app, username: username, password: password)
 
-        let field = alert.textFields.firstMatch
-        field.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
-        let typed = (field.value as? String) ?? ""
-        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: typed.count) + "http://stock.example.com")
-        XCTAssertFalse(alert.buttons["连接"].isEnabled)
-        XCTAssertTrue(alert.staticTexts["请输入有效的 HTTPS 地址，例如 https://stock.example.com"].exists)
+        app.staticTexts["上证指数"].firstMatch.tap()
+        XCTAssertTrue(app.buttons["favorite"].waitForExistence(timeout: 30), "the quote page never appeared")
+        let chart = app.webViews.firstMatch
+        XCTAssertTrue(chart.waitForExistence(timeout: 20), "the chart never mounted")
+        // The readout names the bar it shows once the bars have arrived; its state depends on the day's data.
+        let readout = app.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", "最新 K 线")).firstMatch
+        XCTAssertTrue(readout.waitForExistence(timeout: 30), "the bars never arrived")
+        snap("05-quote-daily")
 
-        alert.buttons["取消"].tap()
-        XCTAssertTrue(app.staticTexts["尚未连接服务器"].waitForExistence(timeout: 5))
-        app.buttons["连接服务器"].firstMatch.tap()
-        XCTAssertTrue(alert.waitForExistence(timeout: 5))
+        app.buttons["period-1w"].tap()
+        XCTAssertTrue(element("周线", in: app).waitForExistence(timeout: 5))
+        sleep(3)
+        snap("06-quote-weekly")
+
+        // Touching a bar selects it and offers the way back to the latest one.
+        chart.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.25)).tap()
+        XCTAssertTrue(app.buttons["回到最新"].waitForExistence(timeout: 10), "touching the chart did not select a bar")
+        snap("07-quote-selected")
+        app.buttons["回到最新"].tap()
+        XCTAssertTrue(app.buttons["回到最新"].waitForNonExistence(timeout: 10))
+
+        // Star only what is not starred yet, so a rerun toggles nothing off.
+        if app.buttons["favorite"].label == "加自选" {
+            app.buttons["favorite"].tap()
+        }
+        app.navigationBars.buttons.firstMatch.tap()
+        XCTAssertTrue(app.staticTexts["大盘指数"].waitForExistence(timeout: 10))
+        select("自选", in: app)
+        app.segmentedControls.buttons["自选"].tap()
+        XCTAssertTrue(app.staticTexts["上证指数"].waitForExistence(timeout: 10), "the starred index is missing from the local picks")
+        snap("08-picks")
+    }
+
+    func testWebFallbackOpensSignedIn() throws {
+        let (server, username, password) = try account()
+        let app = makeApp(server: server)
+        reachHome(app, username: username, password: password)
+
+        select("设置", in: app)
+        app.buttons["open-web"].tap()
+        let web = app.webViews.firstMatch
+        XCTAssertTrue(web.waitForExistence(timeout: 20))
+        // The native login is copied across, so the web app lands on its home rather than a login form.
+        XCTAssertTrue(element("市场总览", in: web).waitForExistence(timeout: 30), "the web app did not open signed in")
+        XCTAssertFalse(element("登录 MarketPulse", in: web).exists)
+        snap("09-web-fallback")
+        app.buttons["完成"].tap()
+        XCTAssertFalse(web.exists)
+    }
+}
+
+private extension XCUIElement {
+    func waitForNonExistence(timeout: TimeInterval) -> Bool {
+        let gone = XCTNSPredicateExpectation(predicate: NSPredicate(format: "exists == false"), object: self)
+        return XCTWaiter().wait(for: [gone], timeout: timeout) == .completed
     }
 }
