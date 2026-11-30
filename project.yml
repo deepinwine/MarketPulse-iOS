@@ -1,0 +1,80 @@
+name: MarketPulse
+options:
+  bundleIdPrefix: com.stockjingxuan
+  deploymentTarget:
+    iOS: "16.0"
+  createIntermediateGroups: true
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    MARKETING_VERSION: "0.1.21"
+    CURRENT_PROJECT_VERSION: "22"
+    CODE_SIGN_STYLE: Automatic
+    DEVELOPMENT_TEAM: 8XPW8Z2V68
+targets:
+  MarketPulse:
+    type: application
+    platform: iOS
+    sources:
+      - path: MarketPulse
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.stockjingxuan.mobile
+        TARGETED_DEVICE_FAMILY: "1"
+    info:
+      path: MarketPulse/Info.plist
+      properties:
+        CFBundleDisplayName: MarketPulse
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        LSRequiresIPhoneOS: true
+        UILaunchScreen:
+          UIColorName: LaunchBackground
+        UIApplicationSceneManifest:
+          UISceneConfigurations:
+            UIWindowSceneSessionRoleApplication:
+              - UISceneConfigurationName: Default Configuration
+                UISceneDelegateClassName: $(PRODUCT_MODULE_NAME).SceneDelegate
+        UISupportedInterfaceOrientations:
+          - UIInterfaceOrientationPortrait
+          - UIInterfaceOrientationLandscapeLeft
+          - UIInterfaceOrientationLandscapeRight
+        ITSAppUsesNonExemptEncryption: false
+  MarketPulseTests:
+    type: bundle.unit-test
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: MarketPulseTests
+    dependencies:
+      - target: MarketPulse
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        TEST_HOST: $(BUILT_PRODUCTS_DIR)/MarketPulse.app/MarketPulse
+        BUNDLE_LOADER: $(TEST_HOST)
+  MarketPulseUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "17.0"
+    sources:
+      - path: MarketPulseUITests
+    dependencies:
+      - target: MarketPulse
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+schemes:
+  MarketPulse:
+    build:
+      targets:
+        MarketPulse: all
+        MarketPulseTests: [test]
+        MarketPulseUITests: [test]
+    run:
+      config: Debug
+    test:
+      config: Debug
+      targets:
+        - MarketPulseTests
+        - MarketPulseUITests
